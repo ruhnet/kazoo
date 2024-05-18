@@ -11,6 +11,7 @@
 -export([add_firebase_app/2
         ,add_apple_app/2, add_apple_app/3
         ,add_apple_dev_app/3
+        ,add_hotelgenie_app/3
         ,add_apple_header/3, update_apple_header/3, remove_apple_header/2
         ,add_apple_dev_header/3, update_apple_dev_header/3, remove_apple_dev_header/2
         ,add_firebase_header/3, update_firebase_header/3, remove_firebase_header/2
@@ -54,6 +55,12 @@ add_apple_dev_app(AppId, Certfile, Host) ->
             'ok';
         {'error', _}=Err -> Err
     end.
+
+-spec add_hotelgenie_app(binary(), binary(), binary()) -> 'ok'.
+add_hotelgenie_app(AppId, Secret, Host) ->
+    _ = kapps_config:set_node(?CONFIG_CAT, [<<"hotelgenie">>, <<"api_key">>], Secret, AppId),
+    _ = kapps_config:set_node(?CONFIG_CAT, [<<"hotelgenie">>, <<"host">>], Host, AppId),
+    'ok'.
 
 -spec add_provider_header(binary(), binary(), term(), term()) -> 'ok' | {'ok', kz_json:object()}.
 add_provider_header(AppId, Key, Value, Provider) ->
