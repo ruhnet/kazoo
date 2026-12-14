@@ -47,6 +47,10 @@
             "description": "Track how the recording was started",
             "type": "string"
         },
+        "prompt_id": {
+            "description": "Media ID (or URL) to play to both parties after the action is taken, e.g. a 'recording paused' prompt for mask",
+            "type": "string"
+        },
         "record_min_sec": {
             "description": "Minimum number of seconds recorded to consider it a valid recording",
             "type": "integer"

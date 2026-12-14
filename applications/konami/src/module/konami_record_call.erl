@@ -2,10 +2,11 @@
 %%% @copyright (C) 2010-2026, 2600Hz
 %%% @doc Record something
 %%% "data":{
-%%%   "action":["start","stop"] // one of these
+%%%   "action":["start","stop","mask","unmask"] // one of these
 %%%   ,"time_limit":600 // in seconds, how long to record the call
 %%%   ,"format":["mp3","wav"] // what format to store the recording in
 %%%   ,"url":"http://server.com/path/to/dump/file" // what URL to PUT the file to
+%%%   ,"prompt_id":"media_id" // optional, played to both parties after the action
 %%% }
 %%%
 %%% `mask', `unmask' and `stop' act on both legs of the bridge, whichever
@@ -24,15 +25,16 @@
 
 -include("konami.hrl").
 
--spec handle(kz_json:object(), kapps_call:call()) ->
-          {'continue', kapps_call:call()}.
+-spec handle(kz_json:object(), kapps_call:call()) -> {'continue', kapps_call:call()}.
 handle(Data, Call) ->
     Call1 = handle(Data, Call, get_action(kz_json:get_ne_binary_value(<<"action">>, Data))),
     {'continue', Call1}.
 
 -spec handle(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) -> kapps_call:call().
 handle(Data, Call, Action) ->
-    handle_action(Data, Call, Action).
+    Call1 = handle_action(Data, Call, Action),
+    _ = maybe_play_prompt(Data, Call1, Action),
+    Call1.
 
 -spec handle_action(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) -> kapps_call:call().
 handle_action(Data, Call, <<"mask">>) ->
@@ -99,6 +101,31 @@ maybe_add_leg(<<_/binary>> = Leg, Acc) when byte_size(Leg) > 0 ->
         'false' -> [Leg | Acc]
     end;
 maybe_add_leg(_Leg, Acc) -> Acc.
+
+%%------------------------------------------------------------------------------
+%% @doc If `prompt_id' is set in the metaflow data, play it to both parties
+%% once the action has been sent (e.g. "recording paused"/"recording resumed").
+%% Played with `uuid_displace' on each leg (same legs as mask/unmask) so it
+%% is injected into existing audio and doesn't conflict with hold, etc.
+%% @end
+%%------------------------------------------------------------------------------
+-spec maybe_play_prompt(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) -> 'ok'.
+maybe_play_prompt(Data, Call, Action) ->
+    case kz_json:get_ne_binary_value(<<"prompt_id">>, Data) of
+        'undefined' -> 'ok';
+        PromptId -> play_prompt(Data, Call, Action, PromptId)
+    end.
+
+-spec play_prompt(kz_json:object(), kapps_call:call(), kz_term:ne_binary(), kz_term:ne_binary()) -> 'ok'.
+play_prompt(Data, Call, Action, PromptId) ->
+    case kz_media_util:media_path(PromptId, kapps_call:account_id(Call)) of
+        'undefined' ->
+            lager:info("invalid prompt_id ~s for record_call ~s, not playing", [PromptId, Action]);
+        Media ->
+            Legs = recording_legs(Data, Call),
+            lager:debug("playing record_call ~s prompt ~s to ~p", [Action, Media, Legs]),
+            lists:foreach(fun(Leg) -> kapps_call_command:displace(Media, Leg, Call) end, Legs)
+    end.
 
 -spec get_action(kz_term:api_ne_binary()) -> kz_term:ne_binary().
 get_action('undefined') -> <<"start">>;
