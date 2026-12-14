@@ -298,6 +298,12 @@ get_fs_app(_Node, UUID, JObj, <<"recv_dtmf">>) ->
             {<<"uuid_recv_dtmf">>, iolist_to_binary([UUID, " ", DTMFs])}
     end;
 
+get_fs_app(_Node, UUID, JObj, <<"displace">>) ->
+    case kapi_dialplan:displace_v(JObj) of
+        'false' -> {'error', <<"displace failed to execute as JObj did not validate">>};
+        'true' -> displace(UUID, JObj)
+    end;
+
 get_fs_app(Node, UUID, JObj, <<"tones">>) ->
     case kapi_dialplan:tones_v(JObj) of
         'false' -> {'error', <<"tones failed to execute as JObj did not validate">>};
@@ -1397,6 +1403,18 @@ play_bridged(UUID, JObj, F) ->
         <<"Both">> ->  {<<"broadcast">>, list_to_binary([UUID, " '", F, <<"' both">>])};
         'undefined' -> {<<"broadcast">>, list_to_binary([UUID, " '", F, <<"' both">>])}
     end.
+
+%%------------------------------------------------------------------------------
+%% @doc Mix media into what this leg hears with `uuid_displace ... m' (no
+%% `r'/`w'), instead of `uuid_broadcast'. Displace is a media bug on the leg
+%% which removes itself when the file ends.
+%% @end
+%%------------------------------------------------------------------------------
+-spec displace(kz_term:ne_binary(), kz_json:object()) -> fs_app().
+displace(UUID, JObj) ->
+    MediaName = kz_json:get_ne_binary_value(<<"Media-Name">>, JObj),
+    F = ecallmgr_util:media_path(MediaName, 'new', UUID, JObj),
+    {<<"uuid_displace">>, list_to_binary([UUID, " start '", F, "' 0 m"])}.
 
 -spec play_vars(atom(), kz_term:ne_binary(), kz_json:object()) -> fs_app().
 play_vars(Node, UUID, JObj) ->

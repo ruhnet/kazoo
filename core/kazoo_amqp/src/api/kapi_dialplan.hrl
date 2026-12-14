@@ -272,6 +272,16 @@
                           ]).
 -define(RECV_DTMF_TYPES, [{<<"DTMFs">>, fun is_binary/1}]).
 
+%% Displace: mix media into what the leg hears (uuid_displace ... m)
+-define(DISPLACE_HEADERS, [<<"Call-ID">>, <<"Application-Name">>, <<"Media-Name">>]).
+-define(OPTIONAL_DISPLACE_HEADERS, [<<"Insert-At">>]).
+-define(DISPLACE_VALUES, [{<<"Event-Category">>, <<"call">>}
+                         ,{<<"Event-Name">>, <<"command">>}
+                         ,{<<"Application-Name">>, <<"displace">>}
+                         ,?INSERT_AT_TUPLE
+                         ]).
+-define(DISPLACE_TYPES, [{<<"Media-Name">>, fun is_binary/1}]).
+
 %% Tones Request
 -define(TONES_REQ_HEADERS, [<<"Call-ID">>, <<"Application-Name">>, <<"Tones">>]).
 -define(OPTIONAL_TONES_REQ_HEADERS, [<<"Conference-ID">>

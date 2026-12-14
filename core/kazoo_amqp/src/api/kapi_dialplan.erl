@@ -52,6 +52,7 @@
         ,set_terminators/1, set_terminators_v/1
         ,send_dtmf/1, send_dtmf_v/1
         ,recv_dtmf/1, recv_dtmf_v/1
+        ,displace/1, displace_v/1
         ,tones/1, tones_req_tone/1, tones_v/1, tones_req_tone_v/1
         ,tones_req_tone_headers/1
         ,conference/1, conference_v/1
@@ -315,6 +316,24 @@ recv_dtmf(JObj) -> recv_dtmf(kz_json:to_proplist(JObj)).
 recv_dtmf_v(Prop) when is_list(Prop) ->
     kz_api:validate(Prop, ?RECV_DTMF_HEADERS, ?RECV_DTMF_VALUES, ?RECV_DTMF_TYPES);
 recv_dtmf_v(JObj) -> recv_dtmf_v(kz_json:to_proplist(JObj)).
+
+%%------------------------------------------------------------------------------
+%% @doc Mix media into what the leg hears, via `uuid_displace'.
+%% Takes {@link kz_term:api_term()}, creates JSON string or error.
+%% @end
+%%------------------------------------------------------------------------------
+-spec displace(kz_term:api_terms()) -> api_formatter_return().
+displace(Prop) when is_list(Prop) ->
+    case displace_v(Prop) of
+        'true' -> kz_api:build_message(Prop, ?DISPLACE_HEADERS, ?OPTIONAL_DISPLACE_HEADERS);
+        'false' -> {'error', "Proplist failed validation for displace"}
+    end;
+displace(JObj) -> displace(kz_json:to_proplist(JObj)).
+
+-spec displace_v(kz_term:api_terms()) -> boolean().
+displace_v(Prop) when is_list(Prop) ->
+    kz_api:validate(Prop, ?DISPLACE_HEADERS, ?DISPLACE_VALUES, ?DISPLACE_TYPES);
+displace_v(JObj) -> displace_v(kz_json:to_proplist(JObj)).
 
 %%------------------------------------------------------------------------------
 %% @doc Create a tone on the channel.

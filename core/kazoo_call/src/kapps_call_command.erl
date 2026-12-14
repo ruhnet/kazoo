@@ -126,6 +126,7 @@
 -export([flush/1, flush_dtmf/1
         ,send_dtmf/2, send_dtmf/3
         ,recv_dtmf/2
+        ,displace/3
         ]).
 -export([privacy/1
         ,privacy/2
@@ -813,6 +814,20 @@ recv_dtmf_command(DTMFs) ->
       ,{<<"Insert-At">>, <<"now">>}
       ,{<<"Application-Name">>, <<"recv_dtmf">>}
       ]).
+
+%%------------------------------------------------------------------------------
+%% @doc Mix media into what the given leg hears (ecallmgr `uuid_displace'),
+%% without interrupting whatever the leg is already hearing.
+%% @end
+%%------------------------------------------------------------------------------
+-spec displace(kz_term:ne_binary(), kz_term:ne_binary(), kapps_call:call()) -> 'ok'.
+displace(Media, LegId, Call) ->
+    Command = [{<<"Application-Name">>, <<"displace">>}
+              ,{<<"Media-Name">>, Media}
+              ,{<<"Call-ID">>, LegId}
+              ,{<<"Insert-At">>, <<"now">>}
+              ],
+    send_command(Command, Call).
 
 %%------------------------------------------------------------------------------
 %% @doc Produces the low level AMQP request to set channel or call variables.
