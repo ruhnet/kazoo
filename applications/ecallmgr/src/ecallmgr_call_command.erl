@@ -1494,9 +1494,9 @@ record_call(Node, UUID, JObj) ->
 
 -spec record_call(atom(), kz_term:ne_binary(), kz_term:ne_binary(), kz_json:object()) -> fs_app().
 record_call(Node, UUID, <<"mask">>, JObj) ->
-    mask_record_call(Node, UUID, <<"mask">>, recording_filename(JObj));
+    uuid_record_call(Node, UUID, <<"mask">>, recording_filename(JObj));
 record_call(Node, UUID, <<"unmask">>, JObj) ->
-    mask_record_call(Node, UUID, <<"unmask">>, recording_filename(JObj));
+    uuid_record_call(Node, UUID, <<"unmask">>, recording_filename(JObj));
 record_call(Node, UUID, <<"start">>, JObj) ->
     Vars = record_call_vars(JObj),
     Args = ecallmgr_util:process_fs_kv(Node, UUID, Vars, 'set'),
@@ -1514,13 +1514,13 @@ record_call(Node, UUID, <<"start">>, JObj) ->
     ,{<<"unshift">>, <<(?CCV(<<"Media-Recordings">>))/binary, "=", RecordingId/binary>>}
     ,{<<"record_session">>, RecordArg}
     ];
-record_call(_Node, _UUID, <<"stop">>, JObj) ->
-    RecordingName = recording_filename(JObj, <<"${media_recordings[0]}">>),
-    {<<"stop_record_session">>, RecordingName}.
+record_call(Node, UUID, <<"stop">>, JObj) ->
+    uuid_record_call(Node, UUID, <<"stop">>, recording_filename(JObj)).
 
 %%------------------------------------------------------------------------------
-%% @doc Mask/unmask a recording via the `uuid_record' API instead of
-%% executing `record_session_mask' as a dialplan application.
+%% @doc Mask/unmask/stop a recording via the `uuid_record' API instead of
+%% executing `record_session_mask'/`record_session_unmask'/`stop_record_session'
+%% as a dialplan application.
 %%
 %% Executing a dialplan application on the channel (sendmsg/execute) queues a
 %% private event on it. If the channel is currently hearing hold music because
@@ -1533,7 +1533,7 @@ record_call(_Node, _UUID, <<"stop">>, JObj) ->
 %%
 %% To use ${media_recordings[0]} for the file to operate on, we first need to
 %% fetch it from FreeSwitch using `uuid_getvar', and then we can run the
-%% `uuid_record' command to do the masking. Tried using `expand' to do it in
+%% `uuid_record' command on it. Tried using `expand' to do it in
 %% one go, but mod_kazoo's kazoo_api_execute() is not safe for nested commands
 %% like that and results in a crash.
 %% And mod_kazoo pre-expands ${...} in API arguments against an empty event,
@@ -1541,16 +1541,16 @@ record_call(_Node, _UUID, <<"stop">>, JObj) ->
 %% separate command instead.
 %% @end
 %%------------------------------------------------------------------------------
--spec mask_record_call(atom(), kz_term:ne_binary(), kz_term:ne_binary(), kz_term:api_ne_binary()) ->
+-spec uuid_record_call(atom(), kz_term:ne_binary(), kz_term:ne_binary(), kz_term:api_ne_binary()) ->
           {'return', kz_term:ne_binary() | 'error'}.
-mask_record_call(Node, UUID, Action, 'undefined') ->
+uuid_record_call(Node, UUID, Action, 'undefined') ->
     case current_recording_path(Node, UUID) of
         'undefined' ->
             lager:info("no recording found on ~s to ~s", [UUID, Action]),
             {'return', 'error'};
-        Path -> mask_record_call(Node, UUID, Action, Path)
+        Path -> uuid_record_call(Node, UUID, Action, Path)
     end;
-mask_record_call(Node, UUID, Action, RecordingName) ->
+uuid_record_call(Node, UUID, Action, RecordingName) ->
     Args = list_to_binary([UUID, " ", Action, " ", RecordingName]),
     lager:debug("execute on node ~s: uuid_record(~s)", [Node, Args]),
     case freeswitch:api(Node, 'uuid_record', kz_term:to_list(Args)) of
