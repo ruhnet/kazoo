@@ -427,12 +427,13 @@ maybe_handle_aleg_code(#state{numbers=Ns
                              ,a_collected_dtmf = Collected
                              ,call=Call
                              ,call_id=CallId
+                             ,other_leg=OtherLeg
                              }) ->
     lager:debug("a DTMF timeout, let's check '~s'", [Collected]),
     case has_metaflow(Collected, Ns, Ps) of
         'false' -> lager:debug("no handler for '~s', unarming", [Collected]);
-        {'number', N} -> handle_number_metaflow(Call, N, CallId);
-        {'pattern', P} -> handle_pattern_metaflow(Call, P, CallId)
+        {'number', N} -> handle_number_metaflow(Call, N, CallId, {CallId, OtherLeg});
+        {'pattern', P} -> handle_pattern_metaflow(Call, P, CallId, {CallId, OtherLeg})
     end.
 
 -spec maybe_handle_bleg_code(state()) -> 'ok'.
@@ -440,25 +441,44 @@ maybe_handle_bleg_code(#state{numbers=Ns
                              ,patterns=Ps
                              ,b_collected_dtmf = Collected
                              ,call=Call
+                             ,call_id=CallId
                              ,other_leg=OtherLeg
                              }) ->
     lager:debug("b DTMF timeout, let's check '~s'", [Collected]),
     case has_metaflow(Collected, Ns, Ps) of
         'false' -> lager:debug("no handler for '~s', unarming", [Collected]);
-        {'number', N} -> handle_number_metaflow(Call, N, OtherLeg);
-        {'pattern', P} -> handle_pattern_metaflow(Call, P, OtherLeg)
+        {'number', N} -> handle_number_metaflow(Call, N, OtherLeg, {CallId, OtherLeg});
+        {'pattern', P} -> handle_pattern_metaflow(Call, P, OtherLeg, {CallId, OtherLeg})
     end.
 
--spec handle_number_metaflow(kapps_call:call(), kz_json:object(), kz_term:ne_binary()) -> 'ok'.
-handle_number_metaflow(Call, N, DTMFLeg) ->
-    Metaflow = kz_json:set_values([{[<<"data">>, <<"dtmf_leg">>], DTMFLeg}], N),
+-type call_legs() :: {kz_term:api_ne_binary(), kz_term:api_binary()}.
+
+%%------------------------------------------------------------------------------
+%% @doc Besides the leg the DTMF leg, provide the metaflow the 'a' and 'b' legs
+%% this statem is currently tracking (`a_leg'/`b_leg').  The `Call' record is
+%% not updated in all listen_on modes, so `kapps_call:other_leg_call_id/1'
+%% can't be relied on by metaflow modules that need to act on both sides of the
+%% bridge (e.g. record_call mask/stop).
+%% @end
+%%------------------------------------------------------------------------------
+-spec metaflow_leg_values(kz_term:ne_binary(), call_legs()) -> [{kz_json:path(), kz_term:ne_binary()}].
+metaflow_leg_values(DTMFLeg, {ALeg, BLeg}) ->
+    props:filter_undefined(
+      [{[<<"data">>, <<"dtmf_leg">>], DTMFLeg}
+      ,{[<<"data">>, <<"a_leg">>], ALeg}
+      ,{[<<"data">>, <<"b_leg">>], BLeg}
+      ]).
+
+-spec handle_number_metaflow(kapps_call:call(), kz_json:object(), kz_term:ne_binary(), call_legs()) -> 'ok'.
+handle_number_metaflow(Call, N, DTMFLeg, Legs) ->
+    Metaflow = kz_json:set_values(metaflow_leg_values(DTMFLeg, Legs), N),
     _Pid = proc_lib:spawn('konami_code_exe', 'handle', [Metaflow, Call]),
     ?WSD_NOTE(DTMFLeg, 'right', <<"executing number metaflow">>),
     lager:debug("number exe in ~p: ~p", [_Pid, Metaflow]).
 
--spec handle_pattern_metaflow(kapps_call:call(), kz_json:object(), kz_term:ne_binary()) -> 'ok'.
-handle_pattern_metaflow(Call, P, DTMFLeg) ->
-    Metaflow = kz_json:set_values([{[<<"data">>, <<"dtmf_leg">>], DTMFLeg}], P),
+-spec handle_pattern_metaflow(kapps_call:call(), kz_json:object(), kz_term:ne_binary(), call_legs()) -> 'ok'.
+handle_pattern_metaflow(Call, P, DTMFLeg, Legs) ->
+    Metaflow = kz_json:set_values(metaflow_leg_values(DTMFLeg, Legs), P),
     _Pid = proc_lib:spawn('konami_code_exe', 'handle', [Metaflow, Call]),
     ?WSD_NOTE(DTMFLeg, 'right', <<"executing pattern metaflow">>),
     lager:debug("pattern exe in ~p: ~p", [_Pid, Metaflow]).

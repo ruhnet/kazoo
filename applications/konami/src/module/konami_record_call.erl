@@ -8,7 +8,12 @@
 %%%   ,"url":"http://server.com/path/to/dump/file" // what URL to PUT the file to
 %%% }
 %%%
+%%% `mask', `unmask' and `stop' act on both legs of the bridge, whichever
+%%% party pressed the code, so pausing/stopping covers the account recording
+%%% and either endpoint's recording.
+%%%
 %%% @author James Aimonetti
+%%% @author Ruel Tmeizeh (for WeUC Ltd.)
 %%% @end
 %%%-----------------------------------------------------------------------------
 -module(konami_record_call).
@@ -25,39 +30,75 @@ handle(Data, Call) ->
     Call1 = handle(Data, Call, get_action(kz_json:get_ne_binary_value(<<"action">>, Data))),
     {'continue', Call1}.
 
--spec handle(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) ->
-          kapps_call:call().
-handle(Data, Call, <<"mask">>) ->
-    lager:debug("masking recording, see you on the other side"),
-    lists:foldl(fun kapps_call:mask_recording/2, Call, recording_legs(Data, Call));
-handle(Data, Call, <<"unmask">>) ->
-    lager:debug("unmasking recording, see you on the other side"),
-    lists:foldl(fun kapps_call:unmask_recording/2, Call, recording_legs(Data, Call));
-handle(Data, Call, <<"start">>) ->
+-spec handle(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) -> kapps_call:call().
+handle(Data, Call, Action) ->
+    handle_action(Data, Call, Action).
+
+-spec handle_action(kz_json:object(), kapps_call:call(), kz_term:ne_binary()) -> kapps_call:call().
+handle_action(Data, Call, <<"mask">>) ->
+    Legs = recording_legs(Data, Call),
+    lager:debug("masking recording on ~p", [Legs]),
+    lists:foldl(fun kapps_call:mask_recording/2, Call, Legs);
+handle_action(Data, Call, <<"unmask">>) ->
+    Legs = recording_legs(Data, Call),
+    lager:debug("unmasking recording on ~p", [Legs]),
+    lists:foldl(fun kapps_call:unmask_recording/2, Call, Legs);
+handle_action(Data, Call, <<"start">>) ->
     lager:debug("starting recording, see you on the other side"),
     Result = save_record_param(Data, Call),
     lager:debug("result saved circle_cloud param: ~p", [Result]),
     kapps_call:start_recording(Data, Call);
-handle(_Data, Call, <<"stop">>) ->
+handle_action(Data, Call, <<"stop">>) ->
+    CallId = kapps_call:call_id(Call),
     _ = kapps_call:stop_recording(Call),
+    _ = [stop_leg_recording(Leg, Call)
+         || Leg <- recording_legs(Data, Call),
+            Leg =/= CallId
+        ],
     lager:debug("sent command to stop recording call"),
     Call.
 
 %%------------------------------------------------------------------------------
-%% @doc Legs whose recordings should be [un]masked. Endpoint recordings
-%% ("record_on_answer") live on the endpoint's own leg, which is the leg the
-%% DTMF came from when the internal user answered an inbound call, not this
-%% call's leg. Mask both so account and endpoint level recordings are covered.
+%% @doc Stop the current recording on a leg other than this call's own leg.
+%% Same mechanism as `kapps_call:mask_recording/3' for other legs: the command
+%% carries the leg's Call-ID and ecallmgr stops `${media_recordings[0]}' on it.
+%% @end
+%%------------------------------------------------------------------------------
+-spec stop_leg_recording(kz_term:ne_binary(), kapps_call:call()) -> 'ok'.
+stop_leg_recording(LegId, Call) ->
+    lager:debug("stopping recording on other leg ~s", [LegId]),
+    kapps_call_command:stop_record_call([{<<"Call-ID">>, LegId}], Call).
+
+%%------------------------------------------------------------------------------
+%% @doc Legs whose recordings should be [un]masked/stopped: both sides of the
+%% bridge, regardless of which party pressed the code. Recordings can live on
+%% either leg: account/callflow recordings on this call's leg and endpoint
+%% recordings ("record_on_answer" etc) on the endpoint's own leg. A leg with
+%% no active recording is harmless, ecallmgr just logs it and moves on.
+%%
+%% `a_leg'/`b_leg' are the legs konami_code_statem is tracking when the code
+%% was dialed; `dtmf_leg' is the leg the DTMF came from.
 %% @end
 %%------------------------------------------------------------------------------
 -spec recording_legs(kz_json:object(), kapps_call:call()) -> kz_term:ne_binaries().
 recording_legs(Data, Call) ->
-    CallId = kapps_call:call_id(Call),
-    case kz_json:get_ne_binary_value(<<"dtmf_leg">>, Data) of
-        'undefined' -> [CallId];
-        CallId -> [CallId];
-        DTMFLeg -> [DTMFLeg, CallId]
-    end.
+    Legs = [kapps_call:call_id(Call)
+           ,kz_json:get_ne_binary_value(<<"dtmf_leg">>, Data)
+           ,kz_json:get_ne_binary_value(<<"a_leg">>, Data)
+           ,kz_json:get_ne_binary_value(<<"b_leg">>, Data)
+           ,kapps_call:other_leg_call_id(Call)
+           ],
+    lists:reverse(
+      lists:foldl(fun maybe_add_leg/2, [], Legs)
+     ).
+
+-spec maybe_add_leg(kz_term:api_binary(), kz_term:ne_binaries()) -> kz_term:ne_binaries().
+maybe_add_leg(<<_/binary>> = Leg, Acc) when byte_size(Leg) > 0 ->
+    case lists:member(Leg, Acc) of
+        'true' -> Acc;
+        'false' -> [Leg | Acc]
+    end;
+maybe_add_leg(_Leg, Acc) -> Acc.
 
 -spec get_action(kz_term:api_ne_binary()) -> kz_term:ne_binary().
 get_action('undefined') -> <<"start">>;
