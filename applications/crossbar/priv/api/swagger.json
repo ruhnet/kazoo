@@ -2509,7 +2509,10 @@
                 },
                 "fail_on_single_reject": {
                     "description": "If any leg rejects the call, cancel all other legs",
-                    "type": "boolean"
+                    "type": [
+                        "boolean",
+                        "string"
+                    ]
                 },
                 "id": {
                     "description": "Group ID",
@@ -3624,6 +3627,12 @@
                                 "minLength": 1,
                                 "type": "string"
                             },
+                            "reject_scope_id": {
+                                "description": "An explicit reject scope to apply to the endpoint, overriding the default (user ID)",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                            },
                             "timeout": {
                                 "default": 20,
                                 "description": "How long to ring the endpoint, in seconds",
@@ -3647,12 +3656,23 @@
                 },
                 "fail_on_single_reject": {
                     "description": "If any leg rejects the call, cancel all other legs",
-                    "type": "boolean"
+                    "type": [
+                        "boolean",
+                        "string"
+                    ]
                 },
                 "ignore_forward": {
                     "default": true,
                     "description": "If true, will ignore SIP redirect requests for call-forwarded devices",
                     "type": "boolean"
+                },
+                "reject_scope": {
+                    "description": "Which legs a rejected leg cancels. `group`: use `fail_on_single_reject` for any endpoint in the whole ring group. `member`: only the other legs of the same ring group user (or group). `member` requires the `simultaneous` strategy and requires `CHANNEL_HANGUP` in ecallmgr's `fs_additional_events",
+                    "enum": [
+                        "group",
+                        "member"
+                    ],
+                    "type": "string"
                 },
                 "repeats": {
                     "default": 1,
@@ -4103,7 +4123,10 @@
                 },
                 "fail_on_single_reject": {
                     "description": "If any leg rejects the call, cancel all other legs",
-                    "type": "boolean"
+                    "type": [
+                        "boolean",
+                        "string"
+                    ]
                 },
                 "id": {
                     "description": "User ID",
