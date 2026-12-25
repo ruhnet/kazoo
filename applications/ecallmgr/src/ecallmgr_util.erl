@@ -54,6 +54,8 @@
 
 -export([dialplan_application/1]).
 
+-export([getvar/3]).
+
 -ifdef(TEST).
 -export([endpoint_jobjs_to_records/1
         ,maybe_filter_failover_channels/2
@@ -1646,4 +1648,14 @@ maybe_use_kz_moh(Media, JObj) ->
     case kz_json:is_true(?KZ_MOH_KEY, JObj, ?KZ_MOH_DEFAULT) of
         'true' -> list_to_binary(["kz_moh::", Media]);
         'false' -> Media
+    end.
+
+%% query freeswitch for a variable on a channel
+-spec getvar(atom(), kz_term:ne_binary(), kz_term:ne_binary()) -> kz_term:api_binary().
+getvar(Node, UUID, Var) ->
+    case freeswitch:api(Node, 'uuid_getvar', <<UUID/binary, " ", Var/binary>>) of
+        {'ok', <<"_undef_", _/binary>>} -> 'undefined';
+        {'ok', <<"-ERR", _/binary>>} -> 'undefined';
+        {'ok', Value} when is_binary(Value) -> kz_binary:strip(Value);
+        _Else -> 'undefined'
     end.
