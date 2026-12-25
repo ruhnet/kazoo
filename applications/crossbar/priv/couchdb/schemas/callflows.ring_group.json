@@ -61,6 +61,14 @@
             "description": "If true, will ignore SIP redirect requests for call-forwarded devices",
             "type": "boolean"
         },
+        "reject_scope": {
+            "description": "Which legs a rejected leg cancels. `group`: use `fail_on_single_reject` for any endpoint in the whole ring group. `member`: only the other legs of the same ring group user (or group). `member` requires the `simultaneous` strategy and requires `CHANNEL_HANGUP` in ecallmgr's `fs_additional_events",
+            "enum": [
+                "group",
+                "member"
+            ],
+            "type": "string"
+        },
         "repeats": {
             "default": 1,
             "description": "How many times to retry the ring group",
