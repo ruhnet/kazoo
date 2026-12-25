@@ -1,9 +1,10 @@
 %%%-----------------------------------------------------------------------------
-%%% @copyright (C) 2011-2022, 2600Hz
+%%% @copyright (C) 2011-2026, 2600Hz
 %%% @doc
 %%% @author Karl Anderson
 %%% @author James Aimonetti
 %%% @author SIPLABS LLC (Ilya Ashchepkov)
+%%% @author Ruel Tmeizeh (www.ruhnet.co) - for WeUC Ltd.
 %%% @end
 %%%-----------------------------------------------------------------------------
 -module(cf_ring_group).
@@ -45,6 +46,14 @@
                                  ,kz_term:api_object() %% member obj
                                  }.
 -type endpoint_intermediates() :: [endpoint_intermediate()].
+
+%% Causes which make a rejected leg cancel the rest of its member's legs
+%% when `reject_scope' is `member'
+-define(DEFAULT_REJECT_CAUSES, <<"CALL_REJECTED">>).
+-define(REJECT_SCOPE_MEMBER, <<"member">>).
+
+%% `{AttemptId, Causes}' when rejects are scoped to the ring group member
+-type reject_scope_params() :: 'undefined' | {kz_term:ne_binary(), kz_term:ne_binary()}.
 
 %%------------------------------------------------------------------------------
 %% @doc Entry point for this module, attempts to call an endpoint as defined
@@ -96,7 +105,7 @@ repeat(_Data, _Call, _N, 'fail') ->
 -spec attempt_endpoints(kz_json:objects(), kz_json:object(), kapps_call:call()) ->
           'stop' | 'fail' | 'continue'.
 attempt_endpoints(Endpoints, Data, Call) ->
-    FailOnSingleReject = kz_json:is_true(<<"fail_on_single_reject">>, Data, 'undefined'),
+    FailOnSingleReject = fail_on_single_reject(Data, is_member_reject_scope(Data)),
     Timeout = kz_json:get_integer_value(<<"timeout">>, Data, ?DEFAULT_TIMEOUT_S),
     Strategy = freeswitch_strategy(Data),
     Ringback = kz_json:get_ne_binary_value(<<"ringback">>, Data),
@@ -131,6 +140,70 @@ get_endpoints(Data, Call) ->
     maybe_order_endpoints_by_delay(strategy(Data)
                                   ,receive_endpoints(start_builders(Data, Call))
                                   ).
+
+%%------------------------------------------------------------------------------
+%% @doc When `reject_scope' is `member', a rejected leg only cancels the other
+%% legs of the same ring group member. FreeSWITCH can't do that within a single
+%% bridge, so `fail_on_single_reject' must not reach it; ecallmgr cancels the legs
+%% instead in `ecallmgr_fs_reject_scope.erl').
+%% @end
+%%------------------------------------------------------------------------------
+-spec fail_on_single_reject(kz_json:object(), boolean()) -> kz_json:api_json_term().
+fail_on_single_reject(_Data, 'true') -> 'undefined';
+fail_on_single_reject(Data, 'false') ->
+    case kz_json:get_value(<<"fail_on_single_reject">>, Data, 'undefined') of
+        'undefined' -> 'undefined';
+        'false' -> 'false';
+        'true' -> maybe_override_fail_on_single_reject();
+        Else -> Else
+    end.
+
+%% Endpoints of the other strategies are dialed one after another, so disregard them, and don't affect fail_on_single_reject
+-spec is_member_reject_scope(kz_json:object()) -> boolean().
+is_member_reject_scope(Data) ->
+    kz_json:get_ne_binary_value(<<"reject_scope">>, Data) =:= ?REJECT_SCOPE_MEMBER
+        andalso freeswitch_strategy(Data) =:= ?DIAL_METHOD_SIMUL.
+
+%% The attempt ID keeps a late event of one attempt from matching the legs of the
+%% next one if the ring group repeats.
+%% This func returns a tuple with that random attempt ID and the reject causes.
+%% The reject scope ultimately becomes: `{user_id}-{attempt_id}`
+-spec reject_scope_params(kz_json:object()) -> reject_scope_params().
+reject_scope_params(Data) ->
+    case is_member_reject_scope(Data) of
+        'false' -> 'undefined';
+        'true' -> {kz_binary:rand_hex(4), reject_causes(fail_on_single_reject(Data, 'false'))}
+    end.
+
+-spec reject_causes(kz_json:api_json_term()) -> kz_term:ne_binary().
+reject_causes(<<"!", _/binary>> = Causes) ->
+    lager:warning("negated causes ~s are not supported by reject_scope, using ~s" ,[Causes, ?DEFAULT_REJECT_CAUSES]),
+    ?DEFAULT_REJECT_CAUSES;
+reject_causes(<<_, _/binary>> = Causes) ->
+    case kz_term:is_boolean(Causes) of
+        'true' -> ?DEFAULT_REJECT_CAUSES;
+        'false' -> Causes
+    end;
+reject_causes(_) -> ?DEFAULT_REJECT_CAUSES.
+
+-spec maybe_set_reject_scope(BuiltEP, kz_json:object(), reject_scope_params()) -> BuiltEP when
+      BuiltEP :: {'ok', kz_json:objects() | kz_json:object()} | {'error', any()}.
+maybe_set_reject_scope(BuiltEP, _Member, 'undefined') -> BuiltEP;
+maybe_set_reject_scope({'ok', Endpoints}, Member, RejectParams) when is_list(Endpoints) ->
+    {'ok', [set_reject_scope(Endpoint, Member, RejectParams) || Endpoint <- Endpoints]};
+maybe_set_reject_scope({'ok', Endpoint}, Member, RejectParams) ->
+    {'ok', set_reject_scope(Endpoint, Member, RejectParams)};
+maybe_set_reject_scope(Error, _Member, _RejectParams) -> Error.
+
+%% `Member' is the ring group member entry (device/user/group)
+-spec set_reject_scope(kz_json:object(), kz_json:object(), reject_scope_params()) -> kz_json:object().
+set_reject_scope(Endpoint, Member, {AttemptId, Causes}) ->
+    ScopeId = <<(kz_doc:id(Member))/binary, "-", AttemptId/binary>>,
+    kz_json:set_values([{[<<"Custom-Channel-Vars">>, <<"Reject-Scope-ID">>], ScopeId}
+                       ,{[<<"Custom-Channel-Vars">>, <<"Reject-Scope-Causes">>], Causes}
+                       ]
+                      ,Endpoint
+                      ).
 
 -spec maybe_order_endpoints_by_delay(kz_term:ne_binary(), kz_json:objects()) -> kz_json:objects().
 maybe_order_endpoints_by_delay(?DIAL_METHOD_SIMUL, Endpoints) ->
@@ -171,19 +244,22 @@ receive_endpoint_fold({Pid, Ref}, Acc) ->
 -spec start_builders(kz_json:object(), kapps_call:call()) -> kz_term:pid_refs().
 start_builders(Data, Call) ->
     %% resolve_endpoint_ids/2 returns endpoints in member order
-    [start_builder(EndpointId, Member, Call)
+    RejectParams = reject_scope_params(Data),
+    [start_builder(EndpointId, Member, RejectParams, Call)
      || {EndpointId, Member} <- resolve_endpoint_ids(Data, Call)
     ].
 
--spec start_builder(kz_term:ne_binary(), kz_json:object(), kapps_call:call()) -> {pid(), reference()}.
-start_builder(EndpointId, Member, Call) ->
-    kz_util:spawn_monitor(fun builder/4, [EndpointId, Member, Call, self()]).
+-spec start_builder(kz_term:ne_binary(), kz_json:object(), reject_scope_params(), kapps_call:call()) -> {pid(), reference()}.
+start_builder(EndpointId, Member, RejectParams, Call) ->
+    kz_util:spawn_monitor(fun builder/5, [EndpointId, Member, RejectParams, Call, self()]).
 
--spec builder(kz_term:ne_binary(), kz_json:object(), kapps_call:call(), pid()) -> any().
-builder(EndpointId, Member, Call, Parent) ->
+-spec builder(kz_term:ne_binary(), kz_json:object(), reject_scope_params(), kapps_call:call(), pid()) -> any().
+builder(EndpointId, Member, RejectParams, Call, Parent) ->
     kz_util:put_callid(kapps_call:call_id(Call)),
     lager:debug("attempting to build endpoint ~s", [EndpointId]),
-    Parent ! {self(), EndpointId, kz_endpoint:build(EndpointId, Member, Call)}.
+    PreBuiltEP = kz_endpoint:build(EndpointId, Member, Call),
+    BuiltEP = maybe_set_reject_scope(PreBuiltEP, Member, RejectParams),
+    Parent ! {self(), EndpointId, BuiltEP}.
 
 -spec is_member_active(kz_json:object()) -> boolean().
 is_member_active(Member) ->
@@ -439,3 +515,10 @@ get_member_timeout(MemberJObj) ->
 -spec get_member_timeout(kz_json:object(), timeout_t()) -> timeout_t().
 get_member_timeout(MemberJObj, Default) ->
     kz_json:get_integer_value(<<"timeout">>, MemberJObj, Default).
+
+-spec maybe_override_fail_on_single_reject() -> boolean().
+maybe_override_fail_on_single_reject() ->
+    case kapps_config:get_boolean(?CF_CONFIG_CAT, <<"fail_on_single_reject_override">>) of
+        'true' -> kapps_config:get_ne_binary(?CF_CONFIG_CAT, <<"fail_on_single_reject_override_value">>);
+        _ -> 'true'
+    end.
